@@ -1,17 +1,5 @@
 vim.pack.add({
-  { src = "https://github.com/akinsho/bufferline.nvim" },
   { src = "https://github.com/nvim-lualine/lualine.nvim" },
-})
-
-require("bufferline").setup({
-  options = {
-    diagnostics = "nvim_lsp",
-    separator_style = "thin",
-    always_show_bufferline = false,
-    custom_filter = function(buf)
-      return vim.bo[buf].buftype ~= "terminal"
-    end,
-  },
 })
 
 -- stylua: ignore
@@ -151,8 +139,20 @@ il({
 })
 
 -- right
-ir({ "o:encoding", fmt = string.upper, cond = wide, color = { fg = c.green, gui = "bold" }, padding = { left = 0, right = 1 } })
-ir({ "fileformat", fmt = string.upper, icons_enabled = false, color = { fg = c.green, gui = "bold" }, padding = { left = 0, right = 1 } })
+ir({
+  "o:encoding",
+  fmt = string.upper,
+  cond = wide,
+  color = { fg = c.green, gui = "bold" },
+  padding = { left = 0, right = 1 },
+})
+ir({
+  "fileformat",
+  fmt = string.upper,
+  icons_enabled = false,
+  color = { fg = c.green, gui = "bold" },
+  padding = { left = 0, right = 1 },
+})
 ir({
   function()
     return jj_info

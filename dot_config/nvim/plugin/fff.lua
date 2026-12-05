@@ -4,8 +4,8 @@ vim.pack.add({
 
 vim.api.nvim_create_autocmd("PackChanged", {
   callback = function(event)
-    if event.data.updated then
-      require("fff.download").download_or_build_binary()
+    if event.data.spec.name == "fff.nvim" and event.data.kind ~= "delete" then
+      require("fff.download").download_binary()
     end
   end,
 })

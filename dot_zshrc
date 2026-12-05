@@ -8,8 +8,7 @@ if [ ! -d "$ZINIT_HOME" ]; then
 fi
 
 if [[ -z "$SHELL" ]] || [[ "$SHELL" != *"zsh" ]]; then
-  SHELL_PATH=$(which zsh 2>/dev/null || echo "/bin/zsh")
-  export SHELL="$SHELL_PATH"
+  export SHELL="${commands[zsh]:-/bin/zsh}"
 fi
 export EDITOR="${HOME}/.local/share/bob/nvim-bin/nvim"
 export NNN_OPENER=$EDITOR
@@ -22,60 +21,64 @@ bindkey -e
 source "${ZINIT_HOME}/zinit.zsh"
 
 # env setup
-#. "$HOME/.local/bin/env"
-# linuxbrew to PATH
-export PATH="/home/linuxbrew/.linuxbrew/bin:${PATH}"
-
-# fzf
-export PATH="${HOME}/.fzf/bin:${PATH}"
-
-# fix ghostty
-export TERM="xterm-256color"
-
-# cargo setup
-export PATH="${HOME}/.cargo/bin:${PATH}"
-
-# go setup
+# dedupe PATH (.zshenv adds most of these too); (N/) skips dirs that don't exist on this machine
+typeset -U path fpath
 export GOPATH="${HOME}/go"
-export PATH="${GOPATH}/bin:${PATH}"
-
-# zig setup
-export PATH="${HOME}/.local/bin:$PATH"
-export PATH="${HOME}/.local/zig:$PATH"
-
-# c3 setup
-export PATH="${HOME}/.local/bin/c3:$PATH"
-
-# guix profile — APPENDED, not prepended, on purpose.
-# ~/guix-config/manifest.scm installs into ~/.guix-profile, but that bin dir was
-# never on PATH, so every package there (rg, fzf, btop, tmux, ...) was resolving
-# to the Debian copy in /usr/bin instead. Appending fixes that without changing
-# which binary wins for anything already installed: /usr/bin still shadows the
-# guix build. Only packages Debian does NOT provide (aerc, msmtp) resolve here.
-# To let a guix package win instead, uncomment it in manifest.scm AND move this
-# line above the others.
-# guix pull puts the current guix here; it must win over Debian's /usr/bin/guix.
-export PATH="${HOME}/.config/guix/current/bin:${PATH}"
-export PATH="${PATH}:${HOME}/.guix-profile/bin"
-export MANPATH="${MANPATH:-$(manpath 2>/dev/null)}:${HOME}/.guix-profile/share/man"
-export XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}:${HOME}/.guix-profile/share"
-
-# nvm setup
-export NVM_DIR="$([ -z "${XDG_CONFIG_HOME-}" ] && printf %s "${HOME}/.nvm" || printf %s "${XDG_CONFIG_HOME}/nvm")"
-[ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
-
-# speed up zsh
-SPACESHIP_PROMPT_ASYNC=true
-SPACESHIP_PROMPT_ADD_NEWLINE=true
-
-SPACESHIP_PROMPT_ORDER=(
-  time
-  user
-  dir
-  git
-  line_sep
-  char
+path=(
+  ${HOME}/.config/guix/current/bin(N/)
+  ${HOME}/.config/emacs/bin(N/)
+  ${HOME}/.local/bin/c3(N/)
+  ${HOME}/.local/zig(N/)
+  ${HOME}/.local/bin(N/)
+  ${GOPATH}/bin(N/)
+  ${HOME}/.cargo/bin(N/)
+  ${HOME}/.fzf/bin(N/)
+  /home/linuxbrew/.linuxbrew/bin(N/)
+  $path
 )
+
+# guix: pulled guix (current/bin) must win over Debian's /usr/bin/guix (prepended above);
+# profile packages are APPENDED so /usr/bin still shadows anything Debian also ships.
+# Only packages Debian does NOT provide (aerc, msmtp, typst) resolve here.
+if [[ -d "${HOME}/.guix-profile" ]]; then
+  path+=(${HOME}/.guix-profile/bin)
+  export MANPATH="${MANPATH:-$(manpath 2>/dev/null)}:${HOME}/.guix-profile/share/man"
+  export XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}:${HOME}/.guix-profile/share"
+fi
+
+if [[ "$OSTYPE" == darwin* ]]; then
+  # psql
+  path=(/opt/homebrew/opt/libpq/bin(N/) $path)
+  # emacs native-comp: let libgccjit find gcc runtime libs (emutls_w etc.)
+  _gcc_libs=(
+    /opt/homebrew/opt/gcc/lib/gcc/current(N/)
+    /opt/homebrew/opt/libgccjit/lib/gcc/current(N/)
+    /opt/homebrew/opt/gcc/lib/gcc/current/gcc/aarch64-apple-darwin*/<->(N/nOn[1])
+  )
+  typeset -xTU LIBRARY_PATH library_path
+  library_path=($_gcc_libs $library_path)
+  unset _gcc_libs
+fi
+
+# fall back if this host has no terminfo for $TERM (e.g. foot/ghostty over ssh)
+zmodload zsh/terminfo
+[[ -z "${terminfo[colors]}" ]] && export TERM="xterm-256color"
+
+# nvm setup: put default node on PATH directly, only source nvm.sh (~4s) when `nvm` is first run
+export NVM_DIR="${XDG_CONFIG_HOME:+${XDG_CONFIG_HOME}/nvm}"
+export NVM_DIR="${NVM_DIR:-${HOME}/.nvm}"
+if [[ -s "$NVM_DIR/nvm.sh" ]]; then
+  [[ -r "$NVM_DIR/alias/default" ]] && _nvm_default="$(<"$NVM_DIR/alias/default")"
+  _nvm_bins=("$NVM_DIR"/versions/node/v${_nvm_default#v}*/bin(N/nOn))
+  (( $#_nvm_bins )) || _nvm_bins=("$NVM_DIR"/versions/node/v*/bin(N/nOn))
+  (( $#_nvm_bins )) && path=($_nvm_bins[1] $path)
+  unset _nvm_default _nvm_bins
+  nvm() {
+    unfunction nvm
+    source "$NVM_DIR/nvm.sh"
+    nvm "$@"
+  }
+fi
 
 ZSH_AUTOSUGGEST_BUFFER_MAX_SIZE="20"
 ZSH_AUTOSUGGEST_USE_ASYNC=1
@@ -83,58 +86,73 @@ ZSH_AUTOSUGGEST_USE_ASYNC=1
 ## plugins
 zinit light zsh-users/zsh-completions
 
-# autoload -U compinit && compinit
-# load completions smartly (fast)
+# full compinit at most once a day, otherwise skip the security check (fast)
 autoload -Uz compinit
-for dump in ~/.zcompdump(N.mh+24); do
+_stale_dump=(${ZDOTDIR:-$HOME}/.zcompdump(N.mh+24))
+if (( $#_stale_dump )); then
   compinit
-done
-compinit -C
+else
+  compinit -C
+fi
+unset _stale_dump
 
 zinit cdreplay -q
 
-zinit load zdharma-continuum/history-search-multi-word
+# fzf-tab must load after compinit but before plugins that wrap widgets
+zinit light Aloxaf/fzf-tab
 zinit light zsh-users/zsh-autosuggestions
 zinit light zdharma-continuum/fast-syntax-highlighting
-zinit light Aloxaf/fzf-tab
 
 # snippets
-zinit snippet OMZP::archlinux
+[[ -f /etc/arch-release ]] && zinit snippet OMZP::archlinux
 zinit snippet OMZP::aws
 zinit snippet OMZP::command-not-found
 zinit snippet OMZP::sudo
 
 # completion styling
-zstyle ':omz:plugins:nvm' lazy yes
-zstyle ":completion:*" matcher-list "m:{a-z}={A-Za-z}"
+if [[ -z "$LS_COLORS" ]]; then
+  if (( $+commands[dircolors] )); then
+    eval "$(dircolors -b)"
+  elif (( $+commands[gdircolors] )); then
+    eval "$(gdircolors -b)"
+  fi
+fi
+zstyle ":completion:*" matcher-list "m:{a-z}={A-Za-z}" "r:|[._-]=* r:|=*" "l:|=* r:|=*"
 zstyle ":completion:*" list-colors "${(s.:.)LS_COLORS}"
 zstyle ":completion:*" menu no
+zstyle ":completion:*" use-cache on
+zstyle ":completion:*" cache-path "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/zcompcache"
+zstyle ":completion:*:descriptions" format "[%d]"
+zstyle ":completion:*:git-checkout:*" sort false
+zstyle ":fzf-tab:*" switch-group "<" ">"
 zstyle ":fzf-tab:complete:cd:*" fzf-preview 'ls --color $realpath'
 zstyle ":fzf-tab:complete:__zoxide_z:*" fzf-preview 'ls --color $realpath'
 
 # history
-HISTSIZE=5000
+HISTSIZE=100000
 HISTFILE=~/.zsh_history
 SAVEHIST=$HISTSIZE
-HISTDUP=erase
-setopt appendhistory
 setopt sharehistory
+setopt extended_history
 setopt hist_ignore_space
 setopt hist_ignore_all_dups
 setopt hist_save_no_dups
-setopt hist_ignore_dups
 setopt hist_find_no_dups
+setopt hist_reduce_blanks
 
 ## shell integrations
 
 # fzf
-eval "$(fzf --zsh)"
+(( $+commands[fzf] )) && eval "$(fzf --zsh)"
 
 # starship
-eval "$(starship init zsh)"
+(( $+commands[starship] )) && eval "$(starship init zsh)"
 
-# zoxide
-eval "$(zoxide init --cmd cd zsh)"
+# jj-navi
+(( $+commands[navi] )) && eval "$(command navi config shell init zsh)"
+
+# zoxide (keep last)
+(( $+commands[zoxide] )) && eval "$(zoxide init --cmd cd zsh)"
 
 # alias section
 alias nvim="~/.local/share/bob/nightly/bin/nvim"

@@ -4,6 +4,16 @@ vim.g.mapleader = " "
 vim.g.maplocalleader = " "
 vim.g.have_nerd_font = true
 
+-- netrw is legacy and no longer guaranteed to autoload; load it explicitly and
+-- keep the builtin read-only `dir` browser from taking over directory buffers
+vim.g.loaded_nvim_dir_plugin = 1
+vim.g.netrw_liststyle = 1
+vim.g.netrw_sort_by = "size"
+vim.g.netrw_banner = 1
+vim.g.netrw_sizestyle = "H"
+vim.g.netrw_bufsettings = "noma nomod nonu nobl nowrap"
+vim.cmd.packadd("netrw")
+
 vim.opt.showmode = false
 vim.opt.number = true
 vim.opt.relativenumber = true
@@ -22,6 +32,14 @@ vim.opt.expandtab = true
 vim.opt.breakindent = true
 vim.opt.inccommand = "split"
 vim.opt.cursorline = true
+
+-- prefer zsh on machines where it isn't the login shell
+for _, shell in ipairs({ vim.env.HOME .. "/.local/bin/zsh", "/usr/bin/zsh", "/usr/local/bin/zsh" }) do
+  if vim.fn.executable(shell) == 1 then
+    vim.opt.shell = shell
+    break
+  end
+end
 
 -- keymaps
 vim.keymap.set("n", "-", vim.cmd.Ex)
@@ -63,10 +81,10 @@ vim.api.nvim_create_autocmd("FileType", {
       vim.ui.input({ prompt = "Enter filename: " }, function(input)
         if input and input ~= "" then
           local filepath = dir .. "/" .. input
-          local file_dir = vim.fn.fnamemodify(filepath, ":p:h")
-          vim.fn.mkdir(file_dir, "p")
-          vim.cmd("!touch " .. vim.fn.shellescape(filepath))
-          vim.api.nvim_feedkeys("<C-l>", "n", false)
+          vim.fn.mkdir(vim.fn.fnamemodify(filepath, ":p:h"), "p")
+          vim.fn.writefile({}, filepath, "a")
+          -- netrw's own <C-l> mapping refreshes the listing
+          vim.api.nvim_feedkeys(vim.keycode("<C-l>"), "m", false)
         end
       end)
     end, { buffer = true, silent = true })
@@ -81,17 +99,8 @@ vim.api.nvim_create_autocmd("TextYankPost", {
 })
 
 vim.api.nvim_create_autocmd("BufWritePre", {
-  pattern = "*",
   callback = function(args)
     require("conform").format({ bufnr = args.buf })
-  end,
-})
-
-vim.api.nvim_create_autocmd("BufEnter", {
-  callback = function()
-    if vim.bo.filetype == "" then
-      vim.cmd("filetype detect")
-    end
   end,
 })
 
@@ -103,7 +112,7 @@ vim.api.nvim_create_autocmd("ColorScheme", {
 
 vim.diagnostic.config({
   severity_sort = true,
-  virtual_text = false,
+  virtual_text = { current_line = true, source = "if_many" },
   float = { border = "rounded", source = "if_many" },
   underline = { severity = vim.diagnostic.severity.ERROR },
   signs = vim.g.have_nerd_font and {
@@ -118,7 +127,6 @@ vim.diagnostic.config({
 
 -- packages
 vim.pack.add({
-  { src = "https://github.com/ellisonleao/gruvbox.nvim" },
   { src = "https://github.com/ATTron/bebop.nvim" },
   { src = "https://github.com/neovim/nvim-lspconfig" },
   { src = "https://github.com/stevearc/conform.nvim.git" },
@@ -129,15 +137,15 @@ vim.pack.add({
 require("conform").setup({
   formatters_by_ft = {
     lua = { "stylua", lsp_format = "fallback" },
-    python = { "ruff", "format" },
+    python = { "ruff_format" },
     rust = { "rustfmt", lsp_format = "fallback" },
     typescript = { "oxfmt", lsp_format = "fallback" },
     javascript = { "oxfmt", lsp_format = "fallback" },
     typescriptreact = { "oxfmt", lsp_format = "fallback" },
     javascriptreact = { "oxfmt", lsp_format = "fallback" },
     c = { lsp_format = "fallback" },
-    odin = { "odinfmt", "-stdin" },
-    zig = { lsp_format = "zig", "fmt" },
+    odin = { "odinfmt", lsp_format = "fallback" },
+    zig = { "zigfmt", lsp_format = "fallback" },
   },
 })
 
@@ -170,89 +178,55 @@ vim.api.nvim_create_autocmd("FileType", {
 
 vim.opt.background = "dark"
 
-local colorschemes = { "gruvbox", "bebop" }
-
-require("gruvbox").setup({
-  terminal_colors = true,
-  transparent_mode = true,
-})
-
 -- see you <leader> cowboy
-require("bebop").setup({
-  transparent = true,
-  terminal_colors = true,
-  preset = "default",
-})
-vim.cmd([[colorscheme bebop]])
+local bebop_opts = { transparent = true, terminal_colors = true, preset = "default" }
+require("bebop").setup(bebop_opts)
+vim.cmd.colorscheme("bebop")
+
+-- reload bebop from disk (for hacking on it) and optionally switch preset
+function BebopReload(preset)
+  for k in pairs(package.loaded) do
+    if k:match("^bebop") then
+      package.loaded[k] = nil
+    end
+  end
+  bebop_opts.preset = preset or bebop_opts.preset
+  require("bebop").setup(bebop_opts)
+  vim.cmd.colorscheme("bebop") -- fires ColorScheme so overrides like blame hl reapply
+end
 
 vim.keymap.set("n", "<leader>cs", function()
-  vim.ui.select(colorschemes, {
-    prompt = "Select colorscheme:",
+  vim.ui.select({ "default", "spike", "faye" }, {
+    prompt = "Bebop preset:",
     format_item = function(item)
-      local current = vim.g.colors_name or "default"
-      return (item == current and "● " or "  ") .. item
+      return (item == bebop_opts.preset and "● " or "  ") .. item
     end,
   }, function(choice)
     if choice then
-      vim.cmd("colorscheme " .. choice)
+      BebopReload(choice)
     end
   end)
-end, { desc = "Select colorscheme" })
+end, { desc = "Select bebop preset" })
 
-local capabilities = vim.lsp.protocol.make_client_capabilities()
-vim.lsp.config("*", {
-  capabilities = capabilities,
-})
-
+-- add the nvim runtime to lua_ls unless the project has its own .luarc
 vim.lsp.config("lua_ls", {
-  settings = {
-    Lua = {
-      diagnostics = {
-        globals = { "vim" },
-      },
-    },
-  },
+  on_init = function(client)
+    local root = client.workspace_folders and client.workspace_folders[1].name
+    if root and (vim.uv.fs_stat(root .. "/.luarc.json") or vim.uv.fs_stat(root .. "/.luarc.jsonc")) then
+      return
+    end
+    client.config.settings.Lua = vim.tbl_deep_extend("force", client.config.settings.Lua or {}, {
+      runtime = { version = "LuaJIT", path = { "lua/?.lua", "lua/?/init.lua" } },
+      workspace = { checkThirdParty = false, library = { vim.env.VIMRUNTIME } },
+    })
+  end,
+  settings = { Lua = {} },
 })
 
-vim.lsp.enable({ "lua_ls", "tsgo", "oxlint", "rust_analyzer", "zls", "ty", "clangd", "gopls", "gleam", "ols" })
+vim.lsp.enable({ "lua_ls", "tsc", "oxlint", "rust_analyzer", "zls", "ty", "clangd", "gopls", "gleam", "ols" })
 
 vim.filetype.add({
   extension = {
     h = "c",
   },
 })
-
--- shell detection
-local function find_shell()
-  local shells = {
-    vim.env.HOME .. "/.local/bin/zsh",
-    "/usr/bin/zsh",
-    "/usr/local/bin/zsh",
-  }
-
-  for _, shell in ipairs(shells) do
-    if vim.fn.executable(shell) == 1 then
-      return shell
-    end
-  end
-
-  return vim.opt.shell
-end
-
-vim.opt.shell = find_shell()
-
-function BebopReload(p)
-  for k, _ in pairs(package.loaded) do
-    if k:match("^bebop") then
-      package.loaded[k] = nil
-    end
-  end
-  require("bebop").setup({ preset = p or "default" })
-end
-
--- netrw things
-vim.g.netrw_liststyle = 1
-vim.g.netrw_sort_by = "size"
-vim.g.netrw_banner = 1
-vim.g.netrw_sizestyle = "H"
-vim.g.netrw_bufsettings = "noma nomod nonu nobl nowrap"
