@@ -134,6 +134,23 @@ vim.pack.add({
   { src = "https://github.com/nvim-tree/nvim-web-devicons" },
 })
 
+-- every vim.pack.add runs at startup, so anything still inactive once plugin/
+-- has been sourced was removed from the config; uninstall it
+vim.api.nvim_create_autocmd("VimEnter", {
+  once = true,
+  callback = function()
+    local orphans = {}
+    for _, p in ipairs(vim.pack.get(nil, { info = false })) do
+      if not p.active then
+        orphans[#orphans + 1] = p.spec.name
+      end
+    end
+    if #orphans > 0 then
+      vim.pack.del(orphans)
+    end
+  end,
+})
+
 require("conform").setup({
   formatters_by_ft = {
     lua = { "stylua", lsp_format = "fallback" },
