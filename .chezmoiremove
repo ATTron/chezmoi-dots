@@ -1,0 +1,6 @@
+.config/nvim/plugin/chainsaw.lua
+.config/nvim/plugin/fff.lua
+.config/nvim/plugin/guess-indent.lua
+.config/nvim/plugin/marks.lua
+.config/nvim/plugin/pairs.lua
+.config/nvim/plugin/vim-tmux.lua
