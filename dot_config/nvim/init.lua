@@ -63,6 +63,10 @@ vim.keymap.set("n", "<leader>pp", vim.pack.update)
 vim.keymap.set({ "n", "x" }, "c", '"_c')
 vim.keymap.set({ "n", "x" }, "C", '"_C')
 vim.keymap.set({ "n", "x" }, "x", '"_x')
+-- <C-l> (default multicursor clear) is taken by tmux navigation
+vim.keymap.set("n", "<leader>mc", function()
+  vim.api.nvim_buf_clear_namespace(0, vim.api.nvim_create_namespace("nvim.multicursor"), 0, -1)
+end, { desc = "Clear multicursors" })
 
 -- autocommands
 
@@ -163,6 +167,7 @@ require("conform").setup({
     c = { lsp_format = "fallback" },
     odin = { "odinfmt", lsp_format = "fallback" },
     zig = { "zigfmt", lsp_format = "fallback" },
+    gleam = { "gleam", lsp_format = "fallback" },
   },
 })
 
@@ -180,6 +185,7 @@ local ts_parsers = {
   "rust",
   "odin",
   "python",
+  "gleam",
 }
 
 local ok_ts, nvim_ts = pcall(require, "nvim-treesitter")
@@ -240,7 +246,7 @@ vim.lsp.config("lua_ls", {
   settings = { Lua = {} },
 })
 
-vim.lsp.enable({ "lua_ls", "tsc", "oxlint", "rust_analyzer", "zls", "ty", "clangd", "gopls", "gleam", "ols" })
+vim.lsp.enable({ "lua_ls", "tsc", "oxlint", "rust_analyzer", "zls", "ty", "clangd", "gleam", "ols" })
 
 vim.filetype.add({
   extension = {
