@@ -46,6 +46,14 @@ if [[ -d "${HOME}/.guix-profile" ]]; then
   export XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}:${HOME}/.guix-profile/share"
 fi
 
+# guix pull clones with guix's own git-minimal, which can't find Debian's CA store
+# ("certificate signer not trusted (CAfile: none)") unless pointed at it.
+if [[ -d "${HOME}/.config/guix/current" && -r /etc/ssl/certs/ca-certificates.crt ]]; then
+  export SSL_CERT_DIR=/etc/ssl/certs
+  export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+  export GIT_SSL_CAINFO="${SSL_CERT_FILE}"
+fi
+
 if [[ "$OSTYPE" == darwin* ]]; then
   # psql
   path=(/opt/homebrew/opt/libpq/bin(N/) $path)
